@@ -1,0 +1,8 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Streamlit secrets and backups
+.streamlit/secrets.toml
+*.bak

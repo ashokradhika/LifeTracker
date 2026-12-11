@@ -1,0 +1,37 @@
+# Wealth tracker theme: dark fintech palette.
+# (The previous bill-tracker settings are saved in bill_tracker_config.toml.bak.)
+
+[client]
+# Hides the hamburger menu and developer toolbar (no extra options are configured, so the menu disappears).
+toolbarMode = "minimal"
+
+[theme]
+base = "dark"
+primaryColor = "#6366F1"            # indigo - investments, primary buttons
+backgroundColor = "#0F172A"         # deep slate page
+secondaryBackgroundColor = "#1E293B" # card / input surfaces
+textColor = "#E2E8F0"
+borderColor = "#334155"
+linkColor = "#818CF8"
+baseRadius = "12px"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+headingFontWeights = [700, 650, 600, 600, 600, 600]
+metricValueFontWeight = 700
+greenColor = "#10B981"
+redColor = "#F43F5E"
+violetColor = "#6366F1"
+chartCategoricalColors = ["#6366F1", "#10B981", "#F43F5E", "#38BDF8", "#F59E0B", "#A78BFA", "#94A3B8"]
+dataframeHeaderBackgroundColor = "#172033"
+dataframeBorderColor = "#334155"
+paddingTop = "1.5rem"
+paddingBottom = "2rem"
+
+[theme.sidebar]
+backgroundColor = "#0B1222"
+secondaryBackgroundColor = "#1E293B"
+textColor = "#E2E8F0"
+borderColor = "#334155"
+codeBackgroundColor = "#1E293B"
+codeTextColor = "#E2E8F0"
+primaryColor = "#6366F1"
+linkColor = "#818CF8"
