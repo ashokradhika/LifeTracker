@@ -2,6 +2,14 @@
 
 A personal finance dashboard built with [Streamlit](https://streamlit.io). It tracks net worth, cash flow, a stock portfolio, 401(k)/IRA retirement savings, and recurring bills, utilities, insurance and taxes. Everything you enter is saved to CSV files on your own computer.
 
+## About this project
+
+This app is my project submission for an Agentic AI course. I built it by vibe coding with an AI coding agent (Claude Code in VS Code): I described what I wanted in plain English, and the agent wrote, ran and tested the code.
+
+**[Project documentation](https://drive.google.com/file/d/1wUuRPv7Kbt77k700K1U1V7N6irDWEwfP/view?usp=sharing)** covers the project overview, datasets, the prompts I used, the iterations I tried, and what I learned.
+
+To see the app quickly, run it (see [Getting started](#getting-started)) and click **Load sample data** in the sidebar.
+
 ## Features
 
 - **Net worth.** Your total net worth, how much it changed over the chosen timeframe (1M, 3M, 6M, YTD, 1Y, ALL), and a growth chart.
