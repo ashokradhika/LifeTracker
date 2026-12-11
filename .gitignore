@@ -6,3 +6,6 @@ __pycache__/
 # Streamlit secrets and backups
 .streamlit/secrets.toml
 *.bak
+
+# Personal finance data (stays on this computer)
+data/
