@@ -1,10 +1,20 @@
 """Wealth tracker - a personal net worth, cash flow, portfolio and retirement dashboard.
 
-Everything you enter is saved to CSV files in the data/ folder next to this script (bills go to
-data/bills.csv). The first run starts with empty accounts: set your balances with "Edit balances" in the
-sidebar, add transactions, stock buys and retirement contributions, or import transactions from a CSV.
-"Load sample data" fills the files with realistic demo numbers if you just want to look around.
-Net worth history is built from a snapshot of your balances saved each day you open the app.
+This file builds the page, top to bottom in the order you see it: sidebar, KPI cards, then four rows of
+panels. The other modules hold everything else:
+
+    config.py       colors, categories, limits, file locations
+    styles.py       CSS, KPI card HTML, chart styling
+    storage.py      loading and saving the CSV files in data/
+    sample_data.py  the "Load sample data" demo numbers
+    actions.py      adding transactions, stocks, contributions; CSV import; Edit balances
+    bills.py        bills, recurring bills, marking paid, company logins
+
+Everything you enter is saved to CSV files in the data/ folder next to this script. The first run starts
+with empty accounts: set your balances with "Edit balances" in the sidebar, add transactions, stock buys
+and retirement contributions, or import transactions from a CSV. "Load sample data" fills the files with
+realistic demo numbers if you just want to look around. Net worth history is built from a snapshot of
+your balances saved each day you open the app.
 
 Run with:  streamlit run app.py
 """
@@ -13,687 +23,65 @@ from __future__ import annotations
 
 import io
 from datetime import date
-from pathlib import Path
-from typing import cast
 
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from config import (
+    ALLOCATION_COLORS,
+    AMBER,
+    BILLS_FILE,
+    BILL_CATEGORIES,
+    BILL_COLORS,
+    BILL_COLUMNS,
+    BILL_FREQUENCIES,
+    CARD_BG,
+    CONTRIBUTION_LIMITS,
+    DATA_DIR,
+    DUE_SOON_DAYS,
+    EMERALD,
+    EXPENSE_CATEGORIES,
+    GROUPS,
+    INCOME_CATEGORIES,
+    INDIGO,
+    MUTED,
+    ROSE,
+    SKY,
+    TEXT,
+    TIMEFRAMES,
+    ts,
+)
+from styles import PLOT_CONFIG, badge, inject_css, kpi_card, money, panel_header, style_fig
+from storage import current_balances, load_data, save_data
+from sample_data import load_sample_data
+from actions import TEMPLATE_CSV, add_contribution, add_stock, add_transaction, edit_balances_dialog, import_csv
+from bills import (
+    add_recurring_bills,
+    company_dialog,
+    load_bills,
+    missing_recurring_bills,
+    normalize_url,
+    on_bill_action,
+    save_bills,
+)
+
 # ---------------------------------------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------------------------------------
 st.set_page_config(page_title="Wealth tracker", page_icon=":material/account_balance_wallet:", layout="wide")
-
-SLATE_BG = "#0F172A"
-CARD_BG = "#1E293B"
-BORDER = "#334155"
-TEXT = "#E2E8F0"
-MUTED = "#94A3B8"
-EMERALD = "#10B981"  # growth / income
-ROSE = "#F43F5E"  # expenses
-INDIGO = "#6366F1"  # investments
-SKY = "#38BDF8"
-AMBER = "#F59E0B"
-
-ALLOCATION_COLORS = {"Cash": EMERALD, "Stocks/ETFs": INDIGO, "401(k) & IRA": SKY, "Other assets": AMBER}
-
-TIMEFRAMES = ["1M", "3M", "6M", "YTD", "1Y", "ALL"]
-INCOME_CATEGORIES = ["Salary", "Side income", "Dividends", "Interest", "Other income"]
-EXPENSE_CATEGORIES = [
-    "Bills", "Taxes", "Housing", "Groceries", "Dining", "Transportation", "Utilities", "Shopping",
-    "Subscriptions", "Insurance", "Health", "Entertainment", "Travel", "Other",
-]
-ACCOUNT_TYPES = ["Cash", "Other asset", "Liability"]
-# Balance groups tracked in the net worth history (one column each in data/history.csv).
-GROUPS = ["Cash", "Stocks/ETFs", "401(k) & IRA", "Other assets", "Liabilities"]
-# Annual employee contribution limits used for the progress bars (2026, under age 50). Edit if yours differ.
-CONTRIBUTION_LIMITS = {"401(k)": 24_500.0, "Roth IRA": 7_500.0}
-
-TXN_COLUMNS = ["Date", "Merchant", "Category", "Account", "Amount", "Type"]
-
-DATA_DIR = Path(__file__).parent / "data"  # every CSV the app saves lives here
-BILLS_FILE = DATA_DIR / "bills.csv"
-BILL_COLUMNS = ["Item", "Category", "Company", "Login_URL", "Amount", "Due_Date", "Frequency", "Status", "Notes"]
-BILL_CATEGORIES = ["Bills", "Utilities", "Insurance", "Taxes", "Subscriptions", "Other"]
-BILL_FREQUENCIES = ["Monthly", "Quarterly", "Semi-Annual", "Annual", "One-time"]
-FREQ_STEP = {"Monthly": 1, "Quarterly": 3, "Semi-Annual": 6, "Annual": 12, "One-time": 0}
-BILL_COLORS = {"Bills": "#6366F1", "Utilities": "#38BDF8", "Insurance": "#F59E0B", "Taxes": "#F43F5E",
-               "Subscriptions": "#A78BFA", "Other": "#94A3B8"}
-DUE_SOON_DAYS = 7
-
-
-def ts(value) -> pd.Timestamp:
-    """pd.Timestamp for a value that is always a valid date here (pandas' stubs also allow NaT)."""
-    return cast(pd.Timestamp, pd.Timestamp(value))
+inject_css()
 
 
 # ---------------------------------------------------------------------------------------------------------
-# Styling (custom CSS, as requested). Theme colors and fonts live in .streamlit/config.toml; the CSS below
-# styles the custom HTML cards and the keyed "panel_*" containers, and hides leftover Streamlit chrome.
+# Load the saved data (read fresh on every rerun)
 # ---------------------------------------------------------------------------------------------------------
-CSS = f"""
-<style>
-/* Hide Streamlit branding bits; keep the header (it holds the sidebar toggle) but make it transparent. */
-footer {{visibility: hidden;}}
-[data-testid="stDecoration"] {{display: none;}}
-[data-testid="stHeader"] {{background: transparent;}}
-
-/* Panels: st.container(border=True, key="panel_...") */
-[class*="st-key-panel_"] {{
-    background: {CARD_BG};
-    border: 1px solid {BORDER} !important;
-    border-radius: 12px;
-    box-shadow: 0 1px 2px rgba(0,0,0,.25), 0 8px 24px -12px rgba(0,0,0,.45);
-}}
-
-/* KPI cards */
-.kpi-card {{
-    position: relative; overflow: hidden;
-    background: linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0)) , {CARD_BG};
-    border: 1px solid {BORDER}; border-radius: 12px;
-    padding: 18px 20px 16px; min-height: 158px;
-    box-shadow: 0 1px 2px rgba(0,0,0,.25), 0 8px 24px -12px rgba(0,0,0,.45);
-}}
-.kpi-card::before {{
-    content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--accent);
-}}
-.kpi-card::after {{
-    content: ""; position: absolute; right: -40px; top: -40px; width: 140px; height: 140px; border-radius: 50%;
-    background: radial-gradient(circle, var(--accent) 0%, transparent 70%); opacity: .12;
-}}
-.kpi-title {{color: {MUTED}; font-size: .78rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;}}
-.kpi-value {{color: #F8FAFC; font-size: 1.9rem; font-weight: 700; letter-spacing: -.02em; margin: 6px 0 8px;}}
-.kpi-row {{display: flex; align-items: center; gap: 8px; flex-wrap: wrap;}}
-.kpi-sub {{color: {MUTED}; font-size: .82rem;}}
-.badge {{display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px; border-radius: 999px;
-         font-size: .78rem; font-weight: 600;}}
-.badge-up {{background: rgba(16,185,129,.14); color: #34D399; border: 1px solid rgba(16,185,129,.35);}}
-.badge-down {{background: rgba(244,63,94,.14); color: #FB7185; border: 1px solid rgba(244,63,94,.35);}}
-.badge-flat {{background: rgba(148,163,184,.14); color: {MUTED}; border: 1px solid rgba(148,163,184,.3);}}
-.progress {{height: 7px; background: rgba(148,163,184,.18); border-radius: 999px; overflow: hidden; margin: 10px 0 6px;}}
-.progress > span {{display: block; height: 100%; border-radius: 999px;
-                   background: linear-gradient(90deg, {INDIGO}, {SKY});}}
-
-/* Small stat cards in the bills panel */
-.stat {{background: {SLATE_BG}; border: 1px solid {BORDER}; border-left: 3px solid var(--accent);
-         border-radius: 10px; padding: 10px 14px;}}
-.stat-label {{color: {MUTED}; font-size: .72rem; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;}}
-.stat-value {{color: #F8FAFC; font-size: 1.25rem; font-weight: 700; margin-top: 2px;}}
-.stat-sub {{color: {MUTED}; font-size: .78rem;}}
-
-/* Sidebar brand */
-.brand {{display: flex; align-items: center; gap: 12px; margin: 2px 0 6px;}}
-.brand-mark {{width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center;
-              background: linear-gradient(135deg, {INDIGO}, {EMERALD}); color: white; font-weight: 800;
-              font-size: 1.15rem; box-shadow: 0 6px 18px -6px rgba(99,102,241,.7);}}
-.brand-name {{font-weight: 700; font-size: 1.1rem; color: #F8FAFC; line-height: 1.2;}}
-.brand-sub {{color: {MUTED}; font-size: .78rem;}}
-</style>
-"""
-st.markdown(CSS, unsafe_allow_html=True)
-
-
-# ---------------------------------------------------------------------------------------------------------
-# Mock data
-# ---------------------------------------------------------------------------------------------------------
-HOLDINGS_SEED = [
-    # Ticker, Name, Shares, Avg cost, Price (sample prices for the demo)
-    ("AAPL", "Apple", 120, 148.20, 238.40),
-    ("MSFT", "Microsoft", 55, 310.75, 468.10),
-    ("NVDA", "NVIDIA", 140, 62.30, 172.25),
-    ("GOOGL", "Alphabet", 90, 128.40, 196.30),
-    ("AMZN", "Amazon", 80, 132.10, 221.45),
-    ("VOO", "Vanguard S&P 500 ETF", 45, 385.20, 590.80),
-    ("QQQ", "Invesco QQQ Trust", 18, 360.50, 525.10),
-]
-RETIREMENT_SEED = [
-    ("401(k)", "Target Retirement 2055 Fund", 98_400.0),
-    ("401(k)", "S&P 500 Index Fund", 51_900.0),
-    ("401(k)", "International Index Fund", 15_200.0),
-    ("Roth IRA", "Total Stock Market Index (VTI)", 30_600.0),
-    ("Roth IRA", "Total Bond Market (BND)", 7_400.0),
-]
-ACCOUNTS_SEED = [
-    ("Checking", "Cash", 12_450.0),
-    ("High-yield savings", "Cash", 32_800.0),
-    ("Vehicle", "Other asset", 24_000.0),
-    ("Crypto wallet", "Other asset", 8_200.0),
-    ("Credit card", "Liability", -2_780.0),
-]
-
-
-def _mock_transactions(rng: np.random.Generator, start: pd.Timestamp, today: pd.Timestamp) -> pd.DataFrame:
-    rows: list[tuple] = []
-
-    for month in pd.period_range(start, today, freq="M"):
-        first = month.start_time
-        days = month.days_in_month
-        years_in = max(0, (first - start).days // 365)
-
-        def add(day: int, merchant: str, category: str, account: str, amount: float) -> None:
-            d = first + pd.Timedelta(days=min(max(day, 1), days) - 1)
-            if start <= d <= today:
-                rows.append((d, merchant, category, account, round(amount, 2)))
-
-        def rand_day() -> int:
-            return int(rng.integers(1, days + 1))
-
-        # Income
-        salary = 4_150 * 1.035**years_in
-        add(1, "Acme Corp payroll", "Salary", "Checking", salary)
-        add(15, "Acme Corp payroll", "Salary", "Checking", salary)
-        add(28, "High-yield savings interest", "Interest", "High-yield savings", rng.uniform(95, 125))
-        if month.month in (3, 6, 9, 12):
-            add(24, "Vanguard dividend", "Dividends", "Checking", rng.uniform(260, 430))
-        if rng.random() < 0.35:
-            add(rand_day(), "Upwork freelance", "Side income", "Checking", rng.uniform(450, 1_600))
-
-        # Fixed bills
-        add(1, "Rocket Mortgage", "Housing", "Checking", -2_350)
-        add(5, "GEICO auto insurance", "Insurance", "Checking", -142.60)
-        add(8, "Comcast Xfinity", "Utilities", "Checking", -79.99)
-        add(12, "PG&E", "Utilities", "Checking", -rng.uniform(90, 210))
-        add(18, "Verizon Wireless", "Utilities", "Checking", -85.00)
-        add(2, "Planet Fitness", "Health", "Credit card", -24.99)
-        add(3, "Apple iCloud+", "Subscriptions", "Credit card", -2.99)
-        add(10, "Netflix", "Subscriptions", "Credit card", -15.49)
-        add(14, "Spotify", "Subscriptions", "Credit card", -11.99)
-
-        # Variable spending
-        for _ in range(rng.integers(4, 7)):
-            store = rng.choice(["Whole Foods Market", "Trader Joe's", "Costco", "Safeway"])
-            add(rand_day(), str(store), "Groceries", "Credit card", -rng.uniform(45, 210))
-        for _ in range(rng.integers(4, 10)):
-            place = rng.choice(["Chipotle", "Starbucks", "DoorDash", "Sweetgreen", "Blue Plate Bistro"])
-            add(rand_day(), str(place), "Dining", "Credit card", -rng.uniform(7, 85))
-        for _ in range(rng.integers(2, 4)):
-            add(rand_day(), "Shell", "Transportation", "Credit card", -rng.uniform(42, 72))
-        for _ in range(rng.integers(0, 4)):
-            add(rand_day(), "Uber", "Transportation", "Credit card", -rng.uniform(12, 38))
-        for _ in range(rng.integers(2, 5)):
-            shop = rng.choice(["Amazon", "Target", "Best Buy", "IKEA"])
-            add(rand_day(), str(shop), "Shopping", "Credit card", -rng.uniform(18, 220))
-        if rng.random() < 0.1:
-            add(rand_day(), "Apple Store", "Shopping", "Credit card", -rng.uniform(600, 1_300))
-        for _ in range(rng.integers(0, 3)):
-            fun = rng.choice(["AMC Theatres", "Steam", "Ticketmaster"])
-            add(rand_day(), str(fun), "Entertainment", "Credit card", -rng.uniform(15, 140))
-        if rng.random() < 0.3:
-            add(rand_day(), "CVS Pharmacy", "Health", "Credit card", -rng.uniform(12, 65))
-        if month.month in (3, 7, 11) and rng.random() < 0.7:
-            add(rand_day(), "Delta Air Lines", "Travel", "Credit card", -rng.uniform(380, 900))
-            add(rand_day(), "Airbnb", "Travel", "Credit card", -rng.uniform(550, 1_400))
-
-    txns = pd.DataFrame(rows, columns=["Date", "Merchant", "Category", "Account", "Amount"])
-    txns["Type"] = np.where(txns["Amount"] >= 0, "Income", "Expense")
-    return txns.sort_values("Date", ascending=False, ignore_index=True)
-
-
-def _mock_history(
-    rng: np.random.Generator, start: pd.Timestamp, today: pd.Timestamp, current: dict[str, float]
-) -> pd.DataFrame:
-    """Daily balances for each asset group, ending exactly at today's balances."""
-    dates = pd.date_range(start, today, freq="D")
-    n = len(dates)
-    t = np.linspace(0, 1, n)
-    days = np.arange(n)
-
-    def walk(mu: float, sigma: float) -> np.ndarray:
-        steps = rng.normal(mu, sigma, n)
-        steps[0] = 0
-        path = np.exp(np.cumsum(steps))
-        return path / path[-1]
-
-    stocks = current["Stocks/ETFs"] * walk(0.00045, 0.011)
-    retire = (0.58 + 0.42 * t) * walk(0.00015, 0.006)
-    retire = current["401(k) & IRA"] * retire / retire[-1]
-    cash = (0.62 + 0.38 * t) + 0.03 * np.sin(days * 2 * np.pi / 15)
-    cash = current["Cash"] * cash / cash[-1]
-    crypto = current["Other assets"] * 0.25 * walk(0.0006, 0.035)
-    vehicle = current["Other assets"] * 0.75 * (1.29 - 0.29 * t)
-    liab = current["Liabilities"] * (1 + 0.35 * np.sin(days * 2 * np.pi / 30))
-    liab[-1] = current["Liabilities"]
-    return pd.DataFrame(
-        {
-            "Cash": cash,
-            "Stocks/ETFs": stocks,
-            "401(k) & IRA": retire,
-            "Other assets": vehicle + crypto,
-            "Liabilities": liab,
-        },
-        index=pd.DatetimeIndex(dates, name="Date"),
-    )
-
-
-def current_balances(data: dict) -> dict[str, float]:
-    acc = data["accounts"]
-    holdings = data["holdings"]
-    return {
-        "Cash": float(acc.loc[acc["Type"] == "Cash", "Balance"].sum()),
-        "Stocks/ETFs": float((holdings["Shares"] * holdings["Price"]).sum()),
-        "401(k) & IRA": float(data["retirement"]["Balance"].sum()),
-        "Other assets": float(acc.loc[acc["Type"] == "Other asset", "Balance"].sum()),
-        "Liabilities": float(acc.loc[acc["Type"] == "Liability", "Balance"].sum()),
-    }
-
-
-def make_mock_data(seed: int = 7) -> dict:
-    """Realistic demo data: ~$428k net worth, tech stocks/ETFs, a 401(k) and Roth IRA, salary and expenses."""
-    rng = np.random.default_rng(seed)
-    today = ts(date.today())
-    start = ts(today - pd.DateOffset(years=3)).normalize()
-    jan = ts(date(today.year, 1, 15))
-    data = {
-        "transactions": _mock_transactions(rng, start, today),
-        "holdings": pd.DataFrame(HOLDINGS_SEED, columns=TABLES["holdings"]),
-        "retirement": pd.DataFrame(RETIREMENT_SEED, columns=TABLES["retirement"]),
-        "accounts": pd.DataFrame(ACCOUNTS_SEED, columns=TABLES["accounts"]),
-        "contributions": pd.DataFrame([(jan, "401(k)", 22_000.0), (jan, "Roth IRA", 6_000.0)],
-                                      columns=TABLES["contributions"]),
-    }
-    data["history"] = _mock_history(rng, start, today, current_balances(data))
-    return data
-
-
-# ---------------------------------------------------------------------------------------------------------
-# Storage: one CSV per table in data/. Read fresh on every rerun, written right after each change.
-# ---------------------------------------------------------------------------------------------------------
-TABLES = {
-    "accounts": ["Account", "Type", "Balance"],
-    "holdings": ["Ticker", "Name", "Shares", "Avg cost", "Price"],
-    "retirement": ["Account", "Fund", "Balance"],
-    "contributions": ["Date", "Account", "Amount"],
-    "transactions": TXN_COLUMNS,
-    "history": ["Date", *GROUPS],
-}
-NUMERIC = {
-    "accounts": ["Balance"], "holdings": ["Shares", "Avg cost", "Price"], "retirement": ["Balance"],
-    "contributions": ["Amount"], "transactions": ["Amount"], "history": GROUPS,
-}
-STARTER_ACCOUNTS = [("Checking", "Cash", 0.0), ("Savings", "Cash", 0.0), ("Credit card", "Liability", 0.0)]
-
-
-def empty_data() -> dict:
-    """A fresh start: no money anywhere, just a checking, savings and credit card account to fill in."""
-    data = {name: pd.DataFrame(columns=cols) for name, cols in TABLES.items()}
-    data["accounts"] = pd.DataFrame(STARTER_ACCOUNTS, columns=TABLES["accounts"])
-    return data
-
-
-def save_data(data: dict, *names: str) -> None:
-    """Write the named tables (all of them if none are named) to data/<name>.csv."""
-    DATA_DIR.mkdir(exist_ok=True)
-    for name in names or TABLES:
-        df = data[name]
-        if name == "history" and "Date" not in df.columns:
-            df = df.rename_axis("Date").reset_index()
-        df = df[TABLES[name]].copy()
-        if "Date" in df.columns:
-            df["Date"] = pd.to_datetime(df["Date"], errors="coerce").dt.strftime("%Y-%m-%d")
-        df.to_csv(DATA_DIR / f"{name}.csv", index=False)
-
-
-def load_data() -> dict:
-    if not DATA_DIR.exists():
-        save_data(empty_data())
-    data = {}
-    for name, cols in TABLES.items():
-        path = DATA_DIR / f"{name}.csv"
-        df = pd.read_csv(path, dtype=str, keep_default_na=False) if path.exists() else pd.DataFrame(columns=cols)
-        for col in cols:
-            if col not in df.columns:
-                df[col] = ""
-        df = df[cols].copy()
-        for col in cols:
-            if col == "Date":
-                df[col] = pd.to_datetime(df[col], errors="coerce")
-            elif col in NUMERIC[name]:
-                df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0).astype(float)
-            else:
-                df[col] = df[col].fillna("").astype(str).str.strip()
-        if "Date" in cols:
-            df = df.dropna(subset=["Date"])
-        data[name] = df.reset_index(drop=True)
-    txns = data["transactions"]
-    txns["Type"] = np.where(txns["Amount"] >= 0, "Income", "Expense")
-    data["transactions"] = txns.sort_values("Date", ascending=False, ignore_index=True, kind="stable")
-    data["history"] = data["history"].set_index("Date").sort_index()
-    return data
-
-
-def load_sample_data() -> None:
-    save_data(make_mock_data())
-
-
 data: dict = load_data()
 st.session_state.setdefault("imported_files", set())
 has_wealth_data = not (
     data["transactions"].empty and data["holdings"].empty and data["retirement"].empty
     and (data["accounts"]["Balance"] == 0).all()
-)
-
-
-# ---------------------------------------------------------------------------------------------------------
-# Data actions (sidebar forms and CSV import)
-# ---------------------------------------------------------------------------------------------------------
-def add_transaction(when: date, merchant: str, category: str, account: str, amount: float) -> None:
-    row = pd.DataFrame(
-        [[ts(when), merchant, category, account, amount, "Income" if amount >= 0 else "Expense"]],
-        columns=TXN_COLUMNS,
-    )
-    data["transactions"] = pd.concat([row, data["transactions"]], ignore_index=True).sort_values(
-        "Date", ascending=False, ignore_index=True, kind="stable"
-    )
-    accounts = data["accounts"]
-    accounts.loc[accounts["Account"] == account, "Balance"] += amount
-    save_data(data, "transactions", "accounts")
-
-
-def add_stock(ticker: str, shares: float, price: float, price_only: bool) -> str | None:
-    """Buy shares (paid from checking) or just update a price. Returns an error message, or None."""
-    holdings = data["holdings"]
-    match = holdings["Ticker"] == ticker
-    if price_only:
-        if not match.any():
-            return f"{ticker} isn't in your portfolio yet. Untick “Only update the price” to buy it."
-        holdings.loc[match, "Price"] = price
-        save_data(data, "holdings")
-        return None
-    if match.any():
-        old_shares = float(holdings.loc[match, "Shares"].iloc[0])
-        old_cost = float(holdings.loc[match, "Avg cost"].iloc[0])
-        holdings.loc[match, "Avg cost"] = (old_shares * old_cost + shares * price) / (old_shares + shares)
-        holdings.loc[match, "Shares"] = old_shares + shares
-        holdings.loc[match, "Price"] = price
-    else:
-        new = pd.DataFrame([[ticker, ticker, shares, price, price]], columns=holdings.columns)
-        data["holdings"] = pd.concat([holdings, new], ignore_index=True)
-    accounts = data["accounts"]
-    accounts.loc[accounts["Account"] == "Checking", "Balance"] -= shares * price
-    save_data(data, "holdings", "accounts")
-    return None
-
-
-def add_contribution(account: str, amount: float, when: date) -> None:
-    """Payroll contribution: spread across the account's funds in proportion to their balances."""
-    ret = data["retirement"]
-    mask = ret["Account"] == account
-    total = float(ret.loc[mask, "Balance"].sum())
-    if not mask.any():  # no funds listed for this account yet: start one
-        new = pd.DataFrame([[account, "Contributions", amount]], columns=TABLES["retirement"])
-        data["retirement"] = pd.concat([ret, new], ignore_index=True)
-    elif total > 0:
-        ret.loc[mask, "Balance"] += amount * ret.loc[mask, "Balance"] / total
-    else:
-        ret.loc[mask, "Balance"] += amount / int(mask.sum())
-    row = pd.DataFrame([[ts(when), account, amount]], columns=TABLES["contributions"])
-    data["contributions"] = pd.concat([data["contributions"], row], ignore_index=True)
-    save_data(data, "retirement", "contributions")
-
-
-def import_csv(upload) -> tuple[int, str | None]:
-    """Append transactions from a CSV. Returns (rows added, error message)."""
-    try:
-        raw = pd.read_csv(upload)
-    except Exception as exc:  # noqa: BLE001 - show any parse problem to the user
-        return 0, f"Couldn't read that file: {exc}"
-    cols = {c.strip().lower(): c for c in raw.columns}
-    pick = lambda *names: next((cols[n] for n in names if n in cols), None)  # noqa: E731
-    date_col, amount_col = pick("date"), pick("amount")
-    if date_col is None or amount_col is None:
-        return 0, "The CSV needs at least a **Date** and an **Amount** column. Download the template for the format."
-    out = pd.DataFrame(
-        {
-            "Date": pd.to_datetime(raw[date_col], errors="coerce"),
-            "Merchant": raw[m] if (m := pick("merchant", "description", "source", "payee", "name")) else "Imported",
-            "Category": raw[c] if (c := pick("category")) else "Uncategorized",
-            "Account": raw[a] if (a := pick("account")) else "Imported",
-            "Amount": pd.to_numeric(
-                raw[amount_col].astype(str).str.replace(r"[$,\s]", "", regex=True), errors="coerce"
-            ),
-        }
-    )
-    # If there's a Type column and amounts are all positive, make expenses negative.
-    if (type_col := pick("type")) and (out["Amount"] >= 0).all():
-        is_expense = raw[type_col].astype(str).str.lower().str.startswith(("exp", "debit", "withdraw"))
-        out.loc[is_expense, "Amount"] *= -1
-    out = out.dropna(subset=["Date", "Amount"])
-    if out.empty:
-        return 0, "No usable rows found (check the Date and Amount values)."
-    for col in ["Merchant", "Category", "Account"]:
-        out[col] = out[col].fillna("").astype(str).replace("", "Uncategorized" if col == "Category" else "Imported")
-    out["Type"] = np.where(out["Amount"] >= 0, "Income", "Expense")
-    data["transactions"] = pd.concat([out, data["transactions"]], ignore_index=True).sort_values(
-        "Date", ascending=False, ignore_index=True, kind="stable"
-    )
-    save_data(data, "transactions")
-    return len(out), None
-
-
-@st.dialog("Edit balances", width="large", icon=":material/edit:")
-def edit_balances_dialog() -> None:
-    st.caption("Type in your real balances. Use the table toolbar to add or delete rows, then click Save. "
-               "Debts (type Liability) are saved as negative amounts.")
-    tab_acc, tab_stk, tab_ret = st.tabs(
-        [":material/account_balance: Accounts", ":material/show_chart: Stocks & ETFs",
-         ":material/savings: 401(k) & IRA"]
-    )
-    with tab_acc:
-        accounts = st.data_editor(
-            data["accounts"], num_rows="dynamic", hide_index=True, key="edit_accounts",
-            alt="Editable list of accounts with type and balance",
-            column_config={
-                "Account": st.column_config.TextColumn("Account", required=True),
-                "Type": st.column_config.SelectboxColumn("Type", options=ACCOUNT_TYPES, required=True,
-                                                         help="Cash: bank accounts. Other asset: car, home, crypto. "
-                                                         "Liability: credit cards and loans."),
-                "Balance": st.column_config.NumberColumn("Balance", format="dollar", required=True, default=0.0),
-            },
-        )
-    with tab_stk:
-        stocks = st.data_editor(
-            data["holdings"], num_rows="dynamic", hide_index=True, key="edit_holdings",
-            alt="Editable list of stock and ETF holdings",
-            column_config={
-                "Ticker": st.column_config.TextColumn("Ticker", required=True, max_chars=10),
-                "Name": st.column_config.TextColumn("Name"),
-                "Shares": st.column_config.NumberColumn("Shares", min_value=0.0, format="%g", required=True),
-                "Avg cost": st.column_config.NumberColumn("Avg cost", min_value=0.0, format="dollar", required=True),
-                "Price": st.column_config.NumberColumn("Current price", min_value=0.0, format="dollar",
-                                                       required=True),
-            },
-        )
-    with tab_ret:
-        funds = st.data_editor(
-            data["retirement"], num_rows="dynamic", hide_index=True, key="edit_retirement",
-            alt="Editable list of retirement funds with balances",
-            column_config={
-                "Account": st.column_config.SelectboxColumn("Account", options=list(CONTRIBUTION_LIMITS),
-                                                            required=True),
-                "Fund": st.column_config.TextColumn("Fund", required=True),
-                "Balance": st.column_config.NumberColumn("Balance", format="dollar", required=True, default=0.0),
-            },
-        )
-
-    if st.button("Save", icon=":material/save:", type="primary", width="stretch"):
-        accounts = accounts.dropna(subset=["Account"])
-        accounts = accounts[accounts["Account"].astype(str).str.strip() != ""].copy()
-        accounts["Type"] = accounts["Type"].fillna("Cash")
-        accounts["Balance"] = accounts["Balance"].fillna(0.0)
-        debt = accounts["Type"] == "Liability"
-        accounts.loc[debt, "Balance"] = -accounts.loc[debt, "Balance"].abs()
-        stocks = stocks.dropna(subset=["Ticker"]).fillna({"Shares": 0.0, "Avg cost": 0.0, "Price": 0.0})
-        stocks["Ticker"] = stocks["Ticker"].astype(str).str.strip().str.upper()
-        stocks = stocks[stocks["Ticker"] != ""].copy()
-        stocks["Name"] = stocks["Name"].fillna("").astype(str).str.strip()
-        stocks.loc[stocks["Name"] == "", "Name"] = stocks["Ticker"]
-        funds = funds.dropna(subset=["Account", "Fund"]).fillna({"Balance": 0.0})
-        data.update(accounts=accounts, holdings=stocks, retirement=funds)
-        save_data(data, "accounts", "holdings", "retirement")
-        st.rerun()
-
-    with st.expander("Delete all wealth data", icon=":material/delete_forever:"):
-        st.caption("Clears accounts, stocks, retirement funds, contributions, transactions and net worth history. "
-                   "Bills are kept.")
-        confirm = st.checkbox("Yes, delete all of it")
-        if st.button("Delete all wealth data", disabled=not confirm, icon=":material/delete:"):
-            save_data(empty_data())
-            st.rerun()
-
-
-# ---------------------------------------------------------------------------------------------------------
-# Bills, utilities & taxes. Bills are saved to data/bills.csv.
-# Each row is one payment; recurring bills get a new row each time they come due.
-# ---------------------------------------------------------------------------------------------------------
-def _bill_seed(today: pd.Timestamp) -> pd.DataFrame:
-    """Sample bills around the current month, used only when bills.csv doesn't exist yet."""
-    m0 = today.to_period("M").start_time
-    seed = [
-        # Item, Category, Amount, day, month offset, Frequency
-        ("Mortgage payment", "Bills", 2350.00, 1, 0, "Monthly"),
-        ("Electricity", "Utilities", 142.37, 15, 0, "Monthly"),
-        ("Water & sewer", "Utilities", 68.90, 20, 0, "Monthly"),
-        ("Natural gas", "Utilities", 96.15, 8, 0, "Monthly"),
-        ("Internet", "Utilities", 79.99, 5, 0, "Monthly"),
-        ("Mobile phone", "Bills", 85.00, 12, 0, "Monthly"),
-        ("Car insurance", "Insurance", 678.00, 15, 1, "Semi-Annual"),
-        ("Homeowners insurance", "Insurance", 1325.00, 1, 2, "Annual"),
-        ("Property tax", "Taxes", 2140.00, 1, 2, "Semi-Annual"),
-        ("Estimated federal tax", "Taxes", 1800.00, 15, 1, "Quarterly"),
-        ("Vehicle registration", "Taxes", 186.00, 4, 0, "Annual"),
-    ]
-    rows = []
-    for item, cat, amt, day, off, freq in seed:
-        due = m0 + pd.DateOffset(months=off) + pd.Timedelta(days=day - 1)
-        rows.append([item, cat, "", "", amt, due, freq, "Paid" if due < today - pd.Timedelta(days=4) else "Pending", ""])
-    return pd.DataFrame(rows, columns=BILL_COLUMNS)
-
-
-def load_bills() -> pd.DataFrame:
-    if not BILLS_FILE.exists():
-        save_bills(_bill_seed(ts(date.today())))
-    df = pd.read_csv(BILLS_FILE, dtype={"Item": str, "Company": str, "Login_URL": str, "Notes": str})
-    for col in BILL_COLUMNS:
-        if col not in df.columns:
-            df[col] = None
-    df = df[BILL_COLUMNS].copy()
-    df["Amount"] = pd.to_numeric(df["Amount"], errors="coerce").fillna(0.0)
-    df["Due_Date"] = pd.to_datetime(df["Due_Date"], errors="coerce")
-    for col in ["Item", "Category", "Company", "Login_URL", "Frequency", "Status", "Notes"]:
-        df[col] = df[col].fillna("").astype(str)
-    df.loc[~df["Status"].isin(["Paid", "Pending"]), "Status"] = "Pending"
-    return df
-
-
-def save_bills(df: pd.DataFrame) -> None:
-    out = df[BILL_COLUMNS].copy()
-    out["Due_Date"] = pd.to_datetime(out["Due_Date"], errors="coerce")
-    out = out.sort_values(["Due_Date", "Item"], na_position="last")
-    out.insert(0, "Month", out["Due_Date"].dt.strftime("%b %Y"))
-    out["Due_Date"] = out["Due_Date"].dt.strftime("%Y-%m-%d")
-    out.to_csv(BILLS_FILE, index=False)
-
-
-def normalize_url(url: str) -> str:
-    url = url.strip()
-    if url and not url.lower().startswith(("http://", "https://")):
-        url = "https://" + url
-    return url
-
-
-def missing_recurring_bills(log: pd.DataFrame, month: pd.Period) -> pd.DataFrame:
-    """Recurring bills that fall due in `month` but aren't in the log yet (amount copied from last time)."""
-    new_rows = []
-    dated = log.dropna(subset=["Due_Date"])
-    for _, rows in dated.groupby(dated["Item"].str.strip()):
-        rows = rows.sort_values("Due_Date")
-        before = rows[rows["Due_Date"] < month.start_time]
-        if before.empty:
-            continue
-        latest = before.iloc[-1]
-        step = FREQ_STEP.get(latest["Frequency"], 0)
-        if step == 0 or rows["Due_Date"].between(month.start_time, month.end_time).any():
-            continue
-        anchor = rows["Due_Date"].iloc[0]
-        gap = (month.year - anchor.year) * 12 + (month.month - anchor.month)
-        if gap <= 0 or gap % step:
-            continue
-        new_rows.append([latest["Item"], latest["Category"], latest["Company"], latest["Login_URL"], latest["Amount"],
-                         anchor + pd.DateOffset(months=gap), latest["Frequency"], "Pending", ""])
-    return pd.DataFrame(new_rows, columns=BILL_COLUMNS)
-
-
-def add_recurring_bills(month_label: str) -> None:
-    month = ts(month_label).to_period("M")
-    log = load_bills()
-    new = missing_recurring_bills(log, month)
-    if not new.empty:
-        save_bills(pd.concat([log, new], ignore_index=True))
-        st.toast(f"Added {len(new)} bills for {month_label}. Amounts are copied from last time; edit any that differ.",
-                 icon=":material/playlist_add_check:")
-
-
-def pay_bill(item: str, due: str) -> None:
-    """Mark one bill paid, and record it as an expense paid from checking."""
-    log = load_bills()
-    match = (log["Item"] == item) & (log["Due_Date"] == ts(due))
-    if not match.any():
-        st.toast("That bill changed in the meantime; nothing was paid.", icon=":material/error:")
-        return
-    row = log[match].iloc[0]
-    if row["Status"] == "Paid":
-        return
-    log.loc[match, "Status"] = "Paid"
-    save_bills(log)
-    add_transaction(date.today(), row["Company"] or row["Item"], row["Category"], "Checking", -float(row["Amount"]))
-    st.toast(f"Paid {item}: ${row['Amount']:,.2f} from checking", icon=":material/check_circle:")
-
-
-def on_bill_action() -> None:
-    """Callback for the Upcoming bills action menu."""
-    click = st.session_state.get("bill_action")
-    rows = st.session_state.get("_bill_rows", [])
-    if click is None or not 0 <= click.row < len(rows):
-        return
-    item, due = rows[click.row]
-    if "paid" in click.label.lower():
-        pay_bill(item, due)
-    else:
-        st.session_state["_open_company"] = item
-
-
-@st.dialog("Company", icon=":material/apartment:")
-def company_dialog(item: str) -> None:
-    log = load_bills()
-    rows = log[log["Item"] == item]
-    named, linked = rows[rows["Company"] != ""], rows[rows["Login_URL"] != ""]
-    name = named["Company"].iloc[-1] if not named.empty else ""
-    url = linked["Login_URL"].iloc[-1] if not linked.empty else ""
-    st.caption(item)
-    st.subheader(name or "No company yet", anchor=False)
-    if url:
-        st.link_button("Open member login", url, icon=":material/open_in_new:", type="primary", width="stretch",
-                       help=f"Opens {url} in a new tab")
-    else:
-        st.info("Add the member login address below to get a one-click link.")
-    with st.expander("Edit company details", icon=":material/edit:", expanded=not (name and url)):
-        with st.form("company_form", border=False):
-            new_name = st.text_input("Company name", value=name, placeholder="e.g. City Power")
-            new_url = st.text_input("Member login address", value=url, placeholder="e.g. citypower.com/login")
-            if st.form_submit_button("Save for all payments of this bill", icon=":material/save:", type="primary"):
-                log.loc[log["Item"] == item, "Company"] = new_name.strip()
-                log.loc[log["Item"] == item, "Login_URL"] = normalize_url(new_url)
-                save_bills(log)
-                st.rerun()
-
-
-TEMPLATE_CSV = (
-    "Date,Merchant,Category,Account,Amount\n"
-    "2026-12-01,Acme Corp payroll,Salary,Checking,4350.00\n"
-    "2026-12-03,Whole Foods Market,Groceries,Credit card,-128.45\n"
-    "2026-12-05,Netflix,Subscriptions,Credit card,-15.49\n"
 )
 
 
@@ -755,7 +143,7 @@ with st.sidebar:
                     st.error("Enter a name and an amount above $0.")
                 else:
                     signed = amount if kind == "Income" else -amount
-                    add_transaction(when, who.strip(), category, account, signed)
+                    add_transaction(data, when, who.strip(), category, account, signed)
                     st.toast(f"Added {kind.lower()}: {who.strip()} ${amount:,.2f}", icon=":material/check_circle:")
             elif kind == "Bill":
                 if not bill_item.strip() or bill_amount <= 0:
@@ -771,7 +159,7 @@ with st.sidebar:
                 symbol = ticker.strip().upper()
                 if not symbol or price <= 0 or (not price_only and shares <= 0):
                     st.error("Enter a ticker, a price above $0 and (unless only updating the price) shares.")
-                elif err := add_stock(symbol, shares, price, price_only):
+                elif err := add_stock(data, symbol, shares, price, price_only):
                     st.error(err)
                 else:
                     msg = f"Updated {symbol} price" if price_only else f"Bought {shares:g} {symbol} @ ${price:,.2f}"
@@ -780,7 +168,7 @@ with st.sidebar:
                 if ret_amount <= 0:
                     st.error("Enter a contribution above $0.")
                 else:
-                    add_contribution(ret_account, ret_amount, ret_when)
+                    add_contribution(data, ret_account, ret_amount, ret_when)
                     st.toast(f"Added ${ret_amount:,.2f} to {ret_account}", icon=":material/check_circle:")
 
     with st.expander("Import transactions (CSV)", icon=":material/upload_file:"):
@@ -790,7 +178,7 @@ with st.sidebar:
             "Imported rows appear in charts and the transaction feed; they don't change account balances.",
         )
         if upload is not None and upload.file_id not in st.session_state.imported_files:
-            added, err = import_csv(io.BytesIO(upload.getvalue()))
+            added, err = import_csv(data, io.BytesIO(upload.getvalue()))
             if err:
                 st.error(err)
             else:
@@ -802,7 +190,7 @@ with st.sidebar:
         )
 
     if st.button("Edit balances", icon=":material/edit:", width="stretch"):
-        edit_balances_dialog()
+        edit_balances_dialog(data)
     if not has_wealth_data:
         st.button("Load sample data", icon=":material/science:", type="tertiary", on_click=load_sample_data,
                   help="Fills the app with realistic made-up numbers so you can look around. "
@@ -885,24 +273,6 @@ month_bills = bills[bills["Due_Date"].dt.to_period("M") == this_month]
 paid_month = month_bills[month_bills["Status"] == "Paid"]
 
 
-def money(x: float, decimals: int = 0) -> str:
-    sign = "-" if x < 0 else ""
-    return f"{sign}${abs(x):,.{decimals}f}"
-
-
-def badge(change: float, text: str) -> str:
-    kind, arrow = ("badge-up", "▲") if change > 0 else ("badge-down", "▼") if change < 0 else ("badge-flat", "■")
-    return f'<span class="badge {kind}">{arrow} {text}</span>'
-
-
-def kpi_card(title: str, value: str, badge_html: str, sub: str, accent: str, extra: str = "") -> str:
-    return (
-        f'<div class="kpi-card" style="--accent:{accent}">'
-        f'<div class="kpi-title">{title}</div><div class="kpi-value">{value}</div>'
-        f'{extra}<div class="kpi-row">{badge_html}<span class="kpi-sub">{sub}</span></div></div>'
-    )
-
-
 # ---------------------------------------------------------------------------------------------------------
 # Header + KPI cards
 # ---------------------------------------------------------------------------------------------------------
@@ -968,34 +338,6 @@ c4.markdown(
 )
 
 st.space("small")
-
-
-# ---------------------------------------------------------------------------------------------------------
-# Chart helpers
-# ---------------------------------------------------------------------------------------------------------
-def style_fig(fig: go.Figure, legend: bool = False) -> go.Figure:
-    fig.update_layout(
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(family="Inter, sans-serif", color="#CBD5E1", size=12),
-        margin=dict(l=4, r=4, t=8, b=4),
-        hoverlabel=dict(bgcolor=SLATE_BG, bordercolor=BORDER, font=dict(color=TEXT, family="Inter, sans-serif")),
-        showlegend=legend,
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, title=None,
-                    font=dict(color=MUTED)),
-    )
-    fig.update_xaxes(showgrid=False, zeroline=False, linecolor=BORDER, tickfont=dict(color=MUTED))
-    fig.update_yaxes(gridcolor="rgba(148,163,184,0.12)", zeroline=False, tickfont=dict(color=MUTED))
-    return fig
-
-
-PLOT_CONFIG = {"displayModeBar": False}
-
-
-def panel_header(title: str, subtitle: str = "") -> None:
-    st.markdown(f"**{title}**")
-    if subtitle:
-        st.caption(subtitle)
 
 
 # ---------------------------------------------------------------------------------------------------------

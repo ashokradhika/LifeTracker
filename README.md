@@ -72,10 +72,27 @@ The app saves everything to the `data/` folder next to `app.py`. It creates the 
 
 `data/` is listed in `.gitignore`, so your financial data never gets committed. To back it up, copy the folder.
 
+## How the code is organized
+
+Run `app.py`; it imports the other modules. Each file has one job:
+
+| File | What it holds |
+|---|---|
+| `app.py` | The page itself, top to bottom in the order you see it: sidebar, KPI cards, then four rows of panels |
+| `config.py` | Colors, category lists, contribution limits and file locations |
+| `styles.py` | The custom CSS, the HTML for the KPI cards, and the shared chart styling |
+| `storage.py` | Loading and saving the CSV files in `data/` |
+| `sample_data.py` | The made-up numbers behind **Load sample data** |
+| `actions.py` | Adding transactions, stock buys and contributions; CSV import; the **Edit balances** window |
+| `bills.py` | Bills: loading and saving, recurring bills, marking paid, company logins |
+| `.streamlit/config.toml` | Streamlit's theme: dark background, accent color, font |
+
+Streamlit reruns `app.py` from top to bottom on every click, so reading it in order follows the page as it is drawn.
+
 ## Good to know
 
 - **Prices are manual.** Stock prices change only when you enter a new price under **Add transaction / asset → Stock**, or in **Edit balances**.
 - **The net worth chart grows over time.** It gains one point each day you open the app, so it starts out flat.
-- **Contribution limits** are set in `CONTRIBUTION_LIMITS` near the top of `app.py`: 2026 limits, under age 50. Change them there if yours differ.
+- **Contribution limits** are set in `CONTRIBUTION_LIMITS` in `config.py`: 2026 limits, under age 50. Change them there if yours differ.
 - **Re-importing a CSV adds it again.** The same CSV is imported only once per browser session; importing it again after a restart adds its transactions a second time.
 - **Theme.** The dark theme and fonts are set in `.streamlit/config.toml`.
