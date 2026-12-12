@@ -53,7 +53,18 @@ from config import (
     TIMEFRAMES,
     ts,
 )
-from styles import PLOT_CONFIG, badge, inject_css, kpi_card, money, panel_header, style_fig
+from styles import (
+    PLOT_CONFIG,
+    badge,
+    inject_css,
+    kpi_card,
+    money,
+    panel_header,
+    sidebar_brand,
+    sidebar_label,
+    sidebar_note,
+    style_fig,
+)
 from storage import current_balances, load_data, save_data
 from sample_data import load_sample_data
 from actions import TEMPLATE_CSV, add_contribution, add_stock, add_transaction, edit_balances_dialog, import_csv
@@ -89,16 +100,12 @@ has_wealth_data = not (
 # Sidebar: brand, timeframe, quick entry, import
 # ---------------------------------------------------------------------------------------------------------
 with st.sidebar:
-    st.markdown(
-        '<div class="brand"><div class="brand-mark">W</div><div>'
-        '<div class="brand-name">Wealth tracker</div><div class="brand-sub">Personal finance dashboard</div>'
-        "</div></div>",
-        unsafe_allow_html=True,
-    )
-    st.space("small")
+    sidebar_brand()
+    sidebar_label("Overview")
     timeframe = st.pills("Timeframe", TIMEFRAMES, default="6M", required=True, key="timeframe", width="stretch")
 
     st.space("small")
+    sidebar_label("Quick actions")
     with st.expander("Add transaction / asset", icon=":material/add_circle:"):
         kind = st.pills(
             "Entry type", ["Income", "Expense", "Bill", "Stock", "401(k)/IRA"], default="Expense", required=True,
@@ -189,13 +196,15 @@ with st.sidebar:
             icon=":material/download:", type="tertiary",
         )
 
+    st.space("small")
+    sidebar_label("Your data")
     if st.button("Edit balances", icon=":material/edit:", width="stretch"):
         edit_balances_dialog(data)
     if not has_wealth_data:
         st.button("Load sample data", icon=":material/science:", type="tertiary", on_click=load_sample_data,
                   help="Fills the app with realistic made-up numbers so you can look around. "
                   "Remove them later with Edit balances → Delete all wealth data.")
-    st.caption(f"Saved on this computer in the **{DATA_DIR.name}/** folder.")
+    sidebar_note(DATA_DIR.name)
 
 
 # ---------------------------------------------------------------------------------------------------------

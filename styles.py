@@ -58,13 +58,47 @@ footer {{visibility: hidden;}}
 .stat-value {{color: #F8FAFC; font-size: 1.25rem; font-weight: 700; margin-top: 2px;}}
 .stat-sub {{color: {MUTED}; font-size: .78rem;}}
 
-/* Sidebar brand */
-.brand {{display: flex; align-items: center; gap: 12px; margin: 2px 0 6px;}}
-.brand-mark {{width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center;
-              background: linear-gradient(135deg, {INDIGO}, {EMERALD}); color: white; font-weight: 800;
-              font-size: 1.15rem; box-shadow: 0 6px 18px -6px rgba(99,102,241,.7);}}
-.brand-name {{font-weight: 700; font-size: 1.1rem; color: #F8FAFC; line-height: 1.2;}}
-.brand-sub {{color: {MUTED}; font-size: .78rem;}}
+/* Sidebar surface */
+[data-testid="stSidebar"] {{
+    background: radial-gradient(120% 40% at 0% 0%, rgba(99,102,241,.16), transparent 60%),
+                radial-gradient(90% 30% at 100% 100%, rgba(16,185,129,.10), transparent 60%),
+                linear-gradient(180deg, #0B1222 0%, #0D162B 100%);
+    border-right: 1px solid {BORDER};
+}}
+
+/* Sidebar brand: logo mark + two-tone wordmark */
+.brand {{display: flex; align-items: center; gap: 13px; padding: 4px 2px 16px; margin-bottom: 4px;
+         border-bottom: 1px solid rgba(148,163,184,.14);}}
+.brand-mark {{position: relative; flex: none; width: 46px; height: 46px; border-radius: 14px; display: grid;
+              place-items: center; background: linear-gradient(135deg, {INDIGO} 0%, #4F46E5 45%, {EMERALD} 100%);
+              box-shadow: 0 10px 24px -8px rgba(99,102,241,.75), inset 0 1px 0 rgba(255,255,255,.25);}}
+.brand-mark::after {{content: ""; position: absolute; inset: 0; border-radius: inherit;
+                     background: linear-gradient(180deg, rgba(255,255,255,.18), transparent 55%);}}
+.brand-mark::before {{content: ""; position: relative; z-index: 1; width: 26px; height: 26px; background: center / contain no-repeat url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><path d='M3 17l5.5-5.5 4 4L21 7'/><path d='M15 7h6v6'/></svg>");}}
+.brand-name {{font-weight: 800; font-size: 1.28rem; letter-spacing: -.02em; line-height: 1.1; color: #F8FAFC;}}
+.brand-name span {{background: linear-gradient(90deg, #818CF8, #34D399); -webkit-background-clip: text;
+                   background-clip: text; color: transparent;}}
+.brand-sub {{color: {MUTED}; font-size: .74rem; font-weight: 500; letter-spacing: .04em; margin-top: 3px;}}
+
+/* Sidebar section labels */
+.side-label {{display: flex; align-items: center; gap: 8px; color: {MUTED}; font-size: .68rem; font-weight: 700;
+              letter-spacing: .12em; text-transform: uppercase; margin: 6px 0 -6px;}}
+.side-label::after {{content: ""; flex: 1; height: 1px; background: rgba(148,163,184,.14);}}
+
+/* Sidebar expanders as cards */
+[data-testid="stSidebar"] [data-testid="stExpander"] details {{
+    background: rgba(30,41,59,.55); border: 1px solid {BORDER}; border-radius: 12px;
+}}
+[data-testid="stSidebar"] [data-testid="stExpander"] summary:hover {{color: #A5B4FC;}}
+
+/* Sidebar privacy footer */
+.side-note {{display: flex; gap: 10px; align-items: flex-start; margin-top: 8px; padding: 11px 12px;
+             background: rgba(16,185,129,.07); border: 1px solid rgba(16,185,129,.25); border-radius: 12px;}}
+.side-note-icon {{flex: none; width: 16px; height: 16px; margin-top: 1px; background: center / contain no-repeat url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2334D399' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='4' y='11' width='16' height='10' rx='2'/><path d='M8 11V7a4 4 0 0 1 8 0v4'/></svg>");}}
+.side-note-title {{color: #E2E8F0; font-size: .8rem; font-weight: 600;}}
+.side-note-text {{color: {MUTED}; font-size: .74rem; line-height: 1.4;}}
+.side-note code {{background: rgba(148,163,184,.14); color: #E2E8F0; padding: 0 4px; border-radius: 4px;
+                  font-size: .72rem;}}
 </style>
 """
 
@@ -72,6 +106,33 @@ footer {{visibility: hidden;}}
 def inject_css() -> None:
     """Add the CSS above to the page. Call once, near the top of app.py."""
     st.markdown(CSS, unsafe_allow_html=True)
+
+
+BRAND_HTML = (
+    '<div class="brand"><div class="brand-mark"></div>'
+    '<div><div class="brand-name">Wealth <span>Tracker</span></div>'
+    '<div class="brand-sub">Personal finance dashboard</div></div></div>'
+)
+
+
+def sidebar_brand() -> None:
+    """The logo and app name at the top of the sidebar."""
+    st.html(BRAND_HTML)
+
+
+def sidebar_label(text: str) -> None:
+    """A small uppercase section heading with a divider line, for grouping sidebar controls."""
+    st.html(f'<div class="side-label">{text}</div>')
+
+
+def sidebar_note(folder: str) -> None:
+    """The privacy note at the bottom of the sidebar."""
+    st.html(
+        '<div class="side-note">'
+        '<div class="side-note-icon"></div>'
+        '<div><div class="side-note-title">Private &amp; local</div>'
+        f'<div class="side-note-text">Saved on this computer in the <code>{folder}/</code> folder.</div></div></div>'
+    )
 
 
 def money(x: float, decimals: int = 0) -> str:
