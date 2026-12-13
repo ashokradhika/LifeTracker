@@ -6,7 +6,7 @@ A personal finance dashboard built with [Streamlit](https://streamlit.io). It tr
 
 This app is my project submission for an Agentic AI course. I built it by vibe coding with an AI coding agent (Claude Code in VS Code): I described what I wanted in plain English, and the agent wrote, ran and tested the code.
 
-**[Project documentation](https://docs.google.com/document/d/1JEZc_D8laFmiVhy3muSgRXaOAv4jfAa_igidlkrj-I0/edit?usp=sharing)** covers the project overview, datasets, the prompts I used, the iterations I tried, and what I learned.
+**[Project documentation](https://docs.google.com/document/d/1J0RLKhsIa7DVrzNDwHjwqttEqw1tL0l6/edit?usp=sharing)** covers the project overview, datasets, the prompts I used, the iterations I tried, and what I learned.
 
 To see the app quickly, run it (see [Getting started](#getting-started)) and click **Load sample data** in the sidebar.
 
